@@ -1,0 +1,179 @@
+name: Build kernel 4.14
+
+on:
+  push:
+    branches:
+      - xh-4.14
+  pull_request:
+    branches:
+      - xh-4.14
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-kernel-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build k39tv1_64_bsp_port
+    # MTK DrvGen.py requires Python 2, unavailable in Ubuntu 24.04.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      KERNEL_OUT: ${{ github.workspace }}/out
+      DIST_DIR: ${{ github.workspace }}/dist
+      NDK_VERSION: r19c
+      NDK_ARCHIVE_SHA256: 4c62514ec9c2309315fd84da6d52465651cdb68605058f231f1e480fcf2692e1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python2 \
+            build-essential \
+            bc \
+            bison \
+            flex \
+            cpio \
+            rsync \
+            kmod \
+            libssl-dev \
+            python3 \
+            unzip \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu
+
+      - name: Install Android NDK r19c
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/android-ndk-${NDK_VERSION}-linux-x86_64.zip"
+          # port_tools/build.sh currently hardcodes this NDK location.
+          ndk_root="/tmp/android-ndk-${NDK_VERSION}"
+          ndk_bin="${ndk_root}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+          curl -fL --retry 3 --retry-delay 5 -o "$archive" \
+            "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux-x86_64.zip"
+          echo "${NDK_ARCHIVE_SHA256}  ${archive}" | sha256sum -c -
+          unzip -q "$archive" -d /tmp
+          rm -f "$archive"
+          test -x "${ndk_bin}/clang"
+          echo "NDK_BIN=${ndk_bin}" >> "$GITHUB_ENV"
+
+      - name: Build Image.gz
+        run: bash port_tools/build.sh "$KERNEL_OUT"
+
+      - name: Build DTBs, appended image and modules
+        env:
+          # drvgen.mk hardcodes mediatek/ruby; command-line variables override it.
+          PROJ_DT_NAMES: mediatek/k39tv1_64_bsp
+        run: |
+          set -euo pipefail
+          suffix=.gha-werror-bak
+          mapfile -t makefiles < <(
+            find . -name Makefile -type f -exec grep -lE -- '-Werror([[:space:]]|$)' {} +
+          )
+
+          restore_makefiles() {
+            for backup in "${makefiles[@]}"; do
+              mv "${backup}${suffix}" "$backup"
+            done
+          }
+          trap restore_makefiles EXIT
+
+          for makefile in "${makefiles[@]}"; do
+            cp -p "$makefile" "${makefile}${suffix}"
+            sed -i -E 's/-Werror([[:space:]]|$)/ /g' "$makefile"
+          done
+
+          make -j"$(nproc)" O="$KERNEL_OUT" LOCALVERSION= \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CC="${NDK_BIN}/clang --target=aarch64-linux-gnu" \
+            KCFLAGS="-Wno-error -Wno-unknown-warning-option" \
+            PROJ_DT_NAMES="$PROJ_DT_NAMES" \
+            Image.gz-dtb dtbs modules
+
+          make O="$KERNEL_OUT" LOCALVERSION= \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CC="${NDK_BIN}/clang --target=aarch64-linux-gnu" \
+            PROJ_DT_NAMES="$PROJ_DT_NAMES" \
+            INSTALL_MOD_PATH="${RUNNER_TEMP}/module-root" \
+            INSTALL_MOD_STRIP=1 \
+            modules_install
+
+      - name: Package kernel and DTBs
+        id: package
+        run: |
+          set -euo pipefail
+          boot_dir="${KERNEL_OUT}/arch/arm64/boot"
+          dtb_dir="${boot_dir}/dts/mediatek"
+          mkdir -p "${DIST_DIR}/dtb"
+
+          test -f "${boot_dir}/Image"
+          test -f "${boot_dir}/Image.gz"
+          test -f "${boot_dir}/Image.gz-dtb"
+          cp "${boot_dir}/Image" "${DIST_DIR}/Image"
+          cp "${boot_dir}/Image.gz" "${DIST_DIR}/Image.gz"
+          cp "${boot_dir}/Image.gz-dtb" "${DIST_DIR}/Image.gz-dtb"
+
+          if [ -f "${boot_dir}/mtk.dtb" ]; then
+            cp "${boot_dir}/mtk.dtb" "${DIST_DIR}/mtk.dtb"
+          fi
+
+          find "$dtb_dir" -maxdepth 1 -type f -name '*.dtb' -exec cp -t "${DIST_DIR}/dtb" {} +
+          test -n "$(find "${DIST_DIR}/dtb" -type f -name '*.dtb' -print -quit)"
+
+          test -n "$(find "${RUNNER_TEMP}/module-root/lib/modules" -type f -name '*.ko' -print -quit)"
+          tar -C "${RUNNER_TEMP}/module-root" \
+            --exclude='lib/modules/*/build' \
+            --exclude='lib/modules/*/source' \
+            -czf "${DIST_DIR}/modules.tar.gz" lib/modules
+
+          cp "${KERNEL_OUT}/System.map" "${DIST_DIR}/System.map"
+          cp "${KERNEL_OUT}/.config" "${DIST_DIR}/kernel.config"
+
+          {
+            echo "Repository: ${GITHUB_REPOSITORY}"
+            echo "Branch/ref: ${GITHUB_REF}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Defconfig: k39tv1_64_bsp_port_defconfig"
+            echo "Compiler: Android NDK r19c Clang 8.0.2"
+            echo "Targets: Image.gz, Image.gz-dtb, dtbs, modules/modules_install"
+            echo
+            echo "These are raw kernel/DTB artifacts, not a flashable boot.img."
+            echo "The original boot image's layout, signature and ramdisk are still required."
+          } > "${DIST_DIR}/BUILD-INFO.txt"
+
+          (
+            cd "$DIST_DIR"
+            find . -type f -print0 | sort -z | xargs -0 sha256sum
+          ) > "${RUNNER_TEMP}/SHA256SUMS"
+          mv "${RUNNER_TEMP}/SHA256SUMS" "${DIST_DIR}/SHA256SUMS"
+
+          echo "artifact_name=kernel-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ github.workspace }}/dist/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 6
+          overwrite: true
