@@ -1025,8 +1025,9 @@ static struct i2c_driver mir3da_driver = {
 };
 
 /*----------------------------------------------------------------------------*/
-static int mir3da_local_init(void) 
-{	
+static int mir3da_local_init(void)
+{
+	pr_notice("[PORT/GSENSOR] mir3da_local_init: registering MIR3DA accelerometer (i2c 0x26/0x27)\n");	
     MI_FUN;
 
     if(i2c_add_driver(&mir3da_driver))

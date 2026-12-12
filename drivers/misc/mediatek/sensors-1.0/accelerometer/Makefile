@@ -21,7 +21,7 @@ obj-$(CONFIG_MTK_ICM206XX_A)   += icm206xx_a/
 obj-$(CONFIG_MTK_LIS3DH_NEW) += lis3dh/
 obj-$(CONFIG_MTK_MC3410_I2C) += mc3410-i2c/
 obj-$(CONFIG_MTK_MC3433) += mc3433/
-obj-$(CONFIG_MTK_MIR3DA) += mir3da/
+obj-$(CONFIG_SENSORS_MIR3DA) += mir3da/
 obj-$(CONFIG_MTK_MPU6050G) += mpu6050g/
 # Stoneoim:yucheng on: Tue, 06 Jan 2015 10:34:15 +0800
 # added for new structure config alsps

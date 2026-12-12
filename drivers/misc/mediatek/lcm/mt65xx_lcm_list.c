@@ -1145,6 +1145,9 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 #if defined(JD9365_HD720_DSI)
 	&jd9365_hd720_dsi_lcm_drv,
 #endif
+#if defined(JD9365_BOE_VDO_WXGA_HNH)
+	&jd9365_boe_vdo_wxga_hnh_lcm_drv,
+#endif
 #if defined(TC3315_AUO623_TRULY_FHDPLUSPLUS)
 	&tc3315_auo623_truly_fhdplusplus_lcm_drv,
 #endif
