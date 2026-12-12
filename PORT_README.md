@@ -35,6 +35,14 @@ t960_39_P / k39tv1_64_bsp（MT6739）设备。原设备固件是 4.4.146，本�
 - pstore 全套已启用：`CONFIG_PSTORE/_CONSOLE/_PMSG/_RAM=y` + `CONFIG_MTK_RAM_CONSOLE=y`
 - `port_tools/dump_bootlog.sh`：把持久日志导出到 `/cache/port_bootlog.txt`
 
+### 屏幕日志（fbcon，像 Linux 桌面一样把 printk 打到屏幕上）
+- 已启用 `CONFIG_VT=y` + `CONFIG_FRAMEBUFFER_CONSOLE=y`（原厂 defconfig 关了 VT）
+- 机制：mtkfb 调 `register_framebuffer()` → fbcon 自动 `do_fbcon_takeover()` 接管
+  console（`fbcon_is_default=1`），**无需改 cmdline**，framebuffer 初始化后的
+  printk 直接显示在屏幕上（开机 logo 之后）
+- 注意：**早期启动日志**（含 `[PORT]` 标识）在 framebuffer 初始化之前，屏幕上
+  看不到——那部分靠下面的 pstore/ram_console 兜底
+
 **卡开机时怎么取日志**：
 1. 长按电源强制重启（保留内存不丢）
 2. 刷回能开机的内核（或能进系统的状态）
@@ -43,6 +51,9 @@ t960_39_P / k39tv1_64_bsp（MT6739）设备。原设备固件是 4.4.146，本�
 
 如果 pstore 因 bootloader 未注入 `chosen:ram_console` 地址而没数据，`/proc/last_kmsg`
 仍是 MTK 的兜底（早期 console 一直写保留 RAM）。
+
+调试建议：如果屏幕花屏/白屏看不到文字，可在 cmdline 加 `fbcon=map:0`
+映射到 mtkfb，或 `logo.nologo` 去掉开机 logo。
 
 ## 编译
 
