@@ -154,19 +154,60 @@ jobs:
             echo "Commit: ${GITHUB_SHA}"
             echo "Defconfig: k39tv1_64_bsp_port_defconfig"
             echo "Compiler: Android NDK r19c Clang 8.0.2"
-            echo "Targets: Image.gz, Image.gz-dtb, dtbs, modules/modules_install"
+            echo "Targets: Image.gz, Image.gz-dtb, dtbs, modules/modules_install, boot.img"
             echo
-            echo "These are raw kernel/DTB artifacts, not a flashable boot.img."
-            echo "The original boot image's layout, signature and ramdisk are still required."
+            echo "boot.img is built by replacing ONLY the kernel in the stock boot"
+            echo "template (header v2): ramdisk, DTB area and signature tail are kept"
+            echo "byte-for-byte from the stock image, so the device accepts it."
           } > "${DIST_DIR}/BUILD-INFO.txt"
 
+          echo "artifact_name=kernel-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Pack flashable boot.img
+        id: bootimg
+        run: |
+          set -euo pipefail
+          template="port_tools/boot_template_v2.bin.gz"
+          # Stock kernel region is a pure Image.gz (no appended DTB); the DTB
+          # lives in the header-v2 DTB area which we keep from the template.
+          # Using Image.gz-dtb here would add a duplicate DTB.
+          kernel="${KERNEL_OUT}/arch/arm64/boot/Image.gz"
+          test -f "$template"
+          test -f "$kernel"
+
+          # Self-test: feed the stock kernel back, must reproduce the template
+          # byte-for-byte. This catches any header-layout regression.
+          python3 - "$template" <<'PY'
+          import gzip, struct, sys, subprocess, tempfile, os
+          tpl = gzip.open(sys.argv[1], 'rb').read()
+          ks = struct.unpack_from('<I', tpl, 8)[0]
+          with tempfile.NamedTemporaryFile(delete=False) as f:
+              f.write(tpl[0x800:0x800+ks]); stock_kernel = f.name
+          out = tempfile.mktemp()
+          subprocess.check_call(['python3', 'port_tools/pack_boot_v2.py',
+                                 '--template', sys.argv[1],
+                                 '--kernel', stock_kernel, '--out', out])
+          a = gzip.open(sys.argv[1], 'rb').read()
+          b = open(out, 'rb').read()
+          os.unlink(stock_kernel); os.unlink(out)
+          assert a == b, 'packer self-test failed: stock kernel did not reproduce template'
+          print('packer self-test: OK (stock kernel reproduces template exactly)')
+          PY
+
+          python3 port_tools/pack_boot_v2.py \
+            --template "$template" \
+            --kernel "$kernel" \
+            --out "${DIST_DIR}/boot.img"
+
+          file "${DIST_DIR}/boot.img"
+          ls -lh "${DIST_DIR}/boot.img"
+
+          # Regenerate SHA256SUMS now that boot.img exists.
           (
             cd "$DIST_DIR"
-            find . -type f -print0 | sort -z | xargs -0 sha256sum
-          ) > "${RUNNER_TEMP}/SHA256SUMS"
-          mv "${RUNNER_TEMP}/SHA256SUMS" "${DIST_DIR}/SHA256SUMS"
-
-          echo "artifact_name=kernel-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum
+          ) > "${DIST_DIR}/SHA256SUMS"
+          cat "${DIST_DIR}/SHA256SUMS"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -128,3 +128,9 @@ all.config
 kernel/configs/android-*.cfg
 
 !drivers/misc/mediatek/fpsgo_cus/src/*.o
+
+# [PORT] exceptions: keep the port's build workflow and boot template tracked
+!.github/
+!.github/workflows/
+!.github/workflows/build-kernel.yml
+!port_tools/boot_template_v2.bin.gz
