@@ -194,10 +194,14 @@ jobs:
           print('packer self-test: OK (stock kernel reproduces template exactly)')
           PY
 
+          # Target device boot partition is 24MB. The template comes from a
+          # 32MB-partition device, so pack to exactly 24MB: keep all real data
+          # (ramdisk/DTB/signature) and relocate the AVB footer to the end.
           python3 port_tools/pack_boot_v2.py \
             --template "$template" \
             --kernel "$kernel" \
-            --out "${DIST_DIR}/boot.img"
+            --out "${DIST_DIR}/boot.img" \
+            --partition-size 25165824
 
           file "${DIST_DIR}/boot.img"
           ls -lh "${DIST_DIR}/boot.img"
